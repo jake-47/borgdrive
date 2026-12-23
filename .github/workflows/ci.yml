@@ -1,0 +1,67 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Byte-compile under -W error
+        run: python -B -W error -m py_compile borgdrive.py borgdrive-unit.py borgdrive-tests.py
+
+      - name: Verify CLI dispatch self-check
+        run: python -I -B -W error ./borgdrive.py _selfcheck
+
+      - name: Run zero-root unit suite under -W error
+        env:
+          PYTHONWARNINGS: error
+        run: python -B -W error ./borgdrive-unit.py
+
+  integration:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Borg 1.4.x and system test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            borgbackup btrfs-progs e2fsprogs gnupg strace util-linux
+          ver="$(borg --version)"
+          printf '%s\n' "$ver"
+          case "$ver" in
+            "borg 1.4."*|*" 1.4."*) ;;
+            *)
+              printf '::error::Expected Borg 1.4.x, got: %s\n' "$ver" >&2
+              exit 1
+              ;;
+          esac
+
+      - name: Run real-Borg root integration suite under -W error
+        run: sudo python3 -B -W error ./borgdrive-tests.py
